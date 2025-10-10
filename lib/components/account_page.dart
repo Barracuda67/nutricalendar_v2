@@ -10,6 +10,91 @@ class AccountPage extends StatefulWidget {
 }
 
 class _AccountPageState extends State<AccountPage> {
+  void showEditDialog(BuildContext context) async {
+    final data = await getUserData();
+    final userData = data.data() ?? {};
+
+    final TextEditingController heightController = TextEditingController(
+      text: userData['Height']?.toString() ?? '',
+    );
+    final TextEditingController weightController = TextEditingController(
+      text: userData['Weight']?.toString() ?? '',
+    );
+    String selectedGoal = userData['Goal'] ?? 'Stay Healthy';
+
+    showDialog(
+      context: context,
+      builder:
+          (context) => AlertDialog(
+            title: const Text("Edit Profile"),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: heightController,
+                  decoration: const InputDecoration(labelText: "Height (cm)"),
+                  keyboardType: TextInputType.number,
+                ),
+                TextField(
+                  controller: weightController,
+                  decoration: const InputDecoration(labelText: "Weight (kg)"),
+                  keyboardType: TextInputType.number,
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  value: selectedGoal,
+                  decoration: const InputDecoration(labelText: "Goal"),
+                  items: const [
+                    DropdownMenuItem(
+                      value: "Weight Loss",
+                      child: Text("Weight Loss"),
+                    ),
+                    DropdownMenuItem(
+                      value: "Weight Gain",
+                      child: Text("Weight Gain"),
+                    ),
+                    DropdownMenuItem(
+                      value: "Stay Healthy",
+                      child: Text("Stay Healthy"),
+                    ),
+                  ],
+                  onChanged: (val) {
+                    selectedGoal = val!;
+                  },
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text("Cancel"),
+              ),
+              ElevatedButton(
+                onPressed: () async {
+                  final height = double.tryParse(heightController.text) ?? 0;
+                  final weight = double.tryParse(weightController.text) ?? 0;
+                  final bmi = calculateBMI(weight, height);
+
+                  await FirebaseFirestore.instance
+                      .collection('users')
+                      .doc(user!.uid)
+                      .set({
+                        'Height': height,
+                        'Weight': weight,
+                        'Goal': selectedGoal,
+                        'BMI': bmi,
+                      }, SetOptions(merge: true));
+
+                  if (context.mounted) Navigator.pop(context);
+                  setState(() {}); // refresh UI
+                },
+                child: const Text("Save"),
+              ),
+            ],
+          ),
+    );
+  }
+
   final user = FirebaseAuth.instance.currentUser;
 
   Future<DocumentSnapshot<Map<String, dynamic>>> getUserData() async {
@@ -45,6 +130,12 @@ class _AccountPageState extends State<AccountPage> {
       appBar: AppBar(
         title: const Text("My Account"),
         actions: [
+          IconButton(
+            onPressed: () {
+              showEditDialog(context);
+            },
+            icon: const Icon(Icons.edit),
+          ),
           IconButton(onPressed: () {}, icon: const Icon(Icons.settings)),
           IconButton(
             onPressed: () async {
@@ -60,7 +151,9 @@ class _AccountPageState extends State<AccountPage> {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
           }
-          if (snapshot.hasError || !snapshot.hasData || !snapshot.data!.exists) {
+          if (snapshot.hasError ||
+              !snapshot.hasData ||
+              !snapshot.data!.exists) {
             return const Center(child: Text("Failed to load user data"));
           }
 
@@ -90,17 +183,27 @@ class _AccountPageState extends State<AccountPage> {
                       CircleAvatar(
                         radius: 60,
                         backgroundColor: Colors.blue.shade100,
-                        child: const Icon(Icons.person, size: 80, color: Colors.white),
+                        child: const Icon(
+                          Icons.person,
+                          size: 80,
+                          color: Colors.white,
+                        ),
                       ),
                       const SizedBox(height: 12),
                       Text(
                         username,
-                        style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                        style: const TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                       const SizedBox(height: 6),
                       Text(
                         email,
-                        style: TextStyle(color: Colors.grey.shade700, fontSize: 16),
+                        style: TextStyle(
+                          color: Colors.grey.shade700,
+                          fontSize: 16,
+                        ),
                       ),
                     ],
                   ),
@@ -115,8 +218,16 @@ class _AccountPageState extends State<AccountPage> {
                 runSpacing: 12,
                 children: [
                   buildInfoCard(Icons.phone, "Phone", phone),
-                  buildInfoCard(Icons.height, "Height", "${height.toStringAsFixed(1)} cm"),
-                  buildInfoCard(Icons.monitor_weight, "Weight", "${weight.toStringAsFixed(1)} kg"),
+                  buildInfoCard(
+                    Icons.height,
+                    "Height",
+                    "${height.toStringAsFixed(1)} cm",
+                  ),
+                  buildInfoCard(
+                    Icons.monitor_weight,
+                    "Weight",
+                    "${weight.toStringAsFixed(1)} kg",
+                  ),
                   buildInfoCard(Icons.person_outline, "Gender", gender),
                   buildInfoCard(Icons.flag, "Goal", goal),
                 ],
@@ -127,14 +238,21 @@ class _AccountPageState extends State<AccountPage> {
               // BMI card
               Card(
                 color: bmiColor(bmi).withOpacity(0.1),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
                 elevation: 2,
                 child: Padding(
                   padding: const EdgeInsets.all(20),
                   child: Column(
                     children: [
-                      const Text("BMI",
-                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                      const Text(
+                        "BMI",
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
                       const SizedBox(height: 10),
                       Text(
                         bmi.toStringAsFixed(2),

@@ -4,15 +4,35 @@ import 'package:nutrition_calender/components/select_items.dart';
 import 'package:nutrition_calender/components/data_dummy.dart';
 import 'package:date_picker_plus/date_picker_plus.dart' as plus;
 import 'package:nutrition_calender/constants/dbhelper.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+
+Future<Map<String, dynamic>?> getUserData() async {
+  final user = FirebaseAuth.instance.currentUser;
+  if (user == null) return null;
+
+  final snapshot =
+      await FirebaseFirestore.instance.collection('users').doc(user.uid).get();
+
+  return snapshot.data();
+}
 
 class NutrientTotals {
+  double calories;
   double carbs;
   double proteins;
   double fat;
   double vitaminA;
   double salt;
 
-  NutrientTotals({this.carbs = 0, this.proteins = 0, this.fat = 0, this.vitaminA = 0, this.salt = 0});
+  NutrientTotals({
+    this.calories = 0,
+    this.carbs = 0,
+    this.proteins = 0,
+    this.fat = 0,
+    this.vitaminA = 0,
+    this.salt = 0,
+  });
 }
 
 class HomePage extends StatefulWidget {
@@ -23,37 +43,105 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
+  String userGoal = 'Stay Healthy';
+  double userBMI = 0.0;
+
+  double targetCarbs = 300;
+  double targetProteins = 150;
+  double targetFat = 80;
+  double targetVitamins = 1000;
+  double targetSalt = 2300;
+  double targetCalories = 2000;
+
   var selectedDate = DateTime.now();
   var startDate = DateTime.now();
 
+  double caloriesSlider = 0;
   double carbSlider = 0;
   double proteinSlider = 0;
   double fatSlider = 0;
   double vitaminSlider = 0;
   double saltSlider = 0;
 
-  final double maxCarbs = 300;
-  final double maxProteins = 150;
-  final double maxFat = 80;
-  final double maxVitamins = 1000;
-  final double maxSalt = 2300;
-
-  // store nutrient totals per date
   Map<String, NutrientTotals> nutrientTotals = {};
 
   @override
   void initState() {
     super.initState();
+    _initializeData();
+    loadUserGoals();
+  }
+
+  Future<void> _initializeData() async {
+    await _ensureSignedIn();
     _loadNutrientsForDate(selectedDate);
+  }
+
+  Future<void> _ensureSignedIn() async {
+    final auth = FirebaseAuth.instance;
+    if (auth.currentUser == null) {
+      await auth.signInAnonymously();
+    }
+  }
+  
+  Future<void> loadUserGoals() async {
+    final data = await getUserData();
+    if (data == null) return;
+
+    final goal = data['Goal'] ?? 'Stay Healthy';
+    final height = double.tryParse(data['Height']?.toString() ?? '') ?? 0;
+    final weight = double.tryParse(data['Weight']?.toString() ?? '') ?? 0;
+
+    double bmi = 0;
+    if (height > 0) {
+      bmi = weight / ((height / 100) * (height / 100));
+    }
+
+    setState(() {
+      userGoal = goal;
+      userBMI = bmi;
+    });
+
+    _updateTargetNutrients();
+  }
+
+  void _updateTargetNutrients() {
+    double baseCarbs = 300;
+    double baseProteins = 150;
+    double baseFat = 80;
+    double baseVitamins = 1000;
+    double baseSalt = 2300;
+
+    if (userGoal == "Weight Loss") {
+      targetCarbs = baseCarbs * 0.8;
+      targetProteins = baseProteins * 1.1;
+      targetFat = baseFat * 0.8;
+      targetCalories = 1800;
+    } else if (userGoal == "Weight Gain") {
+      targetCarbs = baseCarbs * 1.2;
+      targetProteins = baseProteins * 1.2;
+      targetFat = baseFat * 1.1;
+      targetCalories = 2500;
+    } else {
+      targetCarbs = baseCarbs;
+      targetProteins = baseProteins;
+      targetFat = baseFat;
+      targetCalories = 2000;
+    }
+
+    targetVitamins = baseVitamins;
+    targetSalt = baseSalt;
+
+    setState(() {});
   }
 
   void _loadNutrientsForDate(DateTime date) {
     String cleandate = date.toString().split(' ').first;
 
-    // Load saved totals or default 0
     final totals = nutrientTotals[cleandate] ?? NutrientTotals();
 
     setState(() {
+      caloriesSlider = totals.calories;
       carbSlider = totals.carbs;
       proteinSlider = totals.proteins;
       fatSlider = totals.fat;
@@ -61,22 +149,48 @@ class _HomePageState extends State<HomePage> {
       saltSlider = totals.salt;
     });
   }
-
   Future<void> _updateNutrients(String date) async {
-  double carbs = 0, proteins = 0, fat = 0, vitaminA = 0, salt = 0;
+  double calories = 0,
+      carbs = 0,
+      proteins = 0,
+      fat = 0,
+      vitaminA = 0,
+      salt = 0;
 
   final et = check[date];
   if (et != null) {
-    List<Item> allItems = [...et.breakfast, ...et.lunch, ...et.dinner, ...et.other];
+    List<Item> allItems = [
+      ...et.breakfast,
+      ...et.lunch,
+      ...et.dinner,
+      ...et.other,
+    ];
 
     for (var item in allItems) {
       if (!item.state) continue;
 
       final nutrition = await DatabaseHelper().getNutrition(item.name);
-      final cleanNutrition = nutrition.map((key, value) => MapEntry(key.trim(), value));
+      final cleanNutrition = nutrition.map(
+        (key, value) => MapEntry(key.trim(), value),
+      );
 
       double factor = (item.amount > 0) ? (item.amount / 100) : 1.0;
 
+      // --- Robust parsing for calories ---
+      String? kcalStr = cleanNutrition['Energy (kcal) kJ']?.toString();
+      double kcal = 0.0;
+      if (kcalStr != null) {
+        // Extract kcal from parentheses
+        final match = RegExp(r'\((\d+)\)').firstMatch(kcalStr);
+        if (match != null) {
+          kcal = double.tryParse(match.group(1)!) ?? 0.0;
+        } else {
+          // fallback: take first number
+          kcal = double.tryParse(RegExp(r'\d+').firstMatch(kcalStr)?.group(0) ?? '0') ?? 0.0;
+        }
+      }
+
+      calories += kcal * factor;
       carbs += (cleanNutrition['Carbohydrate available (g)'] ?? 0).toDouble() * factor;
       proteins += (cleanNutrition['Protein (g)'] ?? 0).toDouble() * factor;
       fat += (cleanNutrition['Fat (g)'] ?? 0).toDouble() * factor;
@@ -86,6 +200,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   nutrientTotals[date] = NutrientTotals(
+    calories: calories,
     carbs: carbs,
     proteins: proteins,
     fat: fat,
@@ -94,6 +209,7 @@ class _HomePageState extends State<HomePage> {
   );
 
   setState(() {
+    caloriesSlider = calories;  
     carbSlider = carbs;
     proteinSlider = proteins;
     fatSlider = fat;
@@ -101,6 +217,7 @@ class _HomePageState extends State<HomePage> {
     saltSlider = salt;
   });
 }
+  
 
   @override
   Widget build(BuildContext context) {
@@ -165,11 +282,15 @@ class _HomePageState extends State<HomePage> {
                           context: context,
                           builder: (context) {
                             return Dialog(
-                              insetPadding: const EdgeInsets.symmetric(horizontal: 16),
+                              insetPadding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                              ),
                               child: ConstrainedBox(
                                 constraints: BoxConstraints(
-                                  maxWidth: MediaQuery.of(context).size.width * 0.9,
-                                  maxHeight: MediaQuery.of(context).size.height * 0.7,
+                                  maxWidth:
+                                      MediaQuery.of(context).size.width * 0.9,
+                                  maxHeight:
+                                      MediaQuery.of(context).size.height * 0.7,
                                 ),
                                 child: plus.DatePicker(
                                   minDate: DateTime(2020, 1, 1),
@@ -202,6 +323,16 @@ class _HomePageState extends State<HomePage> {
         body: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                "Goal: $userGoal • BMI: ${userBMI.toStringAsFixed(1)}",
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
             Card(
               elevation: 2,
               shape: RoundedRectangleBorder(
@@ -212,16 +343,62 @@ class _HomePageState extends State<HomePage> {
                 padding: const EdgeInsets.all(16),
                 child: Column(
                   children: [
-                    buildProgressRow(Icons.local_pizza, 'Carbs', carbSlider, maxCarbs, Colors.orange, 'g'),
-                    buildProgressRow(Icons.fitness_center, 'Proteins', proteinSlider, maxProteins, Colors.blue, 'g'),
-                    buildProgressRow(Icons.fastfood, 'Fat', fatSlider, maxFat, Colors.red, 'g'),
-                    buildProgressRow(Icons.local_hospital, 'Vitamin A', vitaminSlider, maxVitamins, Colors.green, 'mcg'),
-                    buildProgressRow(Icons.spa, 'Salt', saltSlider, maxSalt, Colors.purple, 'mg'),
+                    buildProgressRow(
+                      Icons.local_fire_department,
+                      'Calories',
+                      caloriesSlider,
+                      targetCalories,
+                      Colors.deepOrange,
+                      'kcal',
+                    ),
+                    buildProgressRow(
+                      Icons.local_pizza,
+                      'Carbs',
+                      carbSlider,
+                      targetCarbs,
+                      Colors.orange,
+                      'g',
+                    ),
+                    buildProgressRow(
+                      Icons.fitness_center,
+                      'Proteins',
+                      proteinSlider,
+                      targetProteins,
+                      Colors.blue,
+                      'g',
+                    ),
+                    buildProgressRow(
+                      Icons.fastfood,
+                      'Fat',
+                      fatSlider,
+                      targetFat,
+                      Colors.red,
+                      'g',
+                    ),
+                    buildProgressRow(
+                      Icons.local_hospital,
+                      'Vitamin A',
+                      vitaminSlider,
+                      targetVitamins,
+                      Colors.green,
+                      'mcg',
+                    ),
+                    buildProgressRow(
+                      Icons.spa,
+                      'Salt',
+                      saltSlider,
+                      targetSalt,
+                      Colors.purple,
+                      'mg',
+                    ),
                   ],
                 ),
               ),
             ),
-            const Text("Meals", style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+            const Text(
+              "Meals",
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+            ),
             const SizedBox(height: 10),
             buildMealTile("Breakfast", Icons.free_breakfast, cleandate, 0),
             buildMealTile("Lunch", Icons.lunch_dining, cleandate, 1),
@@ -233,8 +410,42 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget buildProgressRow(IconData icon, String label, double value, double maxValue, Color color, String unit) {
-    double progressValue = (value / maxValue).clamp(0, 1);
+  Widget buildProgressRow(
+    IconData icon,
+    String label,
+    double value,
+    double target,
+    Color color,
+    String unit,
+  ) {
+    double maxCapacity = target * 2.5;
+
+    double greenFactor;
+    switch (label) {
+      case 'Calories':
+        greenFactor = 0.45;
+        break;
+      case 'Carbs':
+        greenFactor = 0.45;
+        break;
+      case 'Proteins':
+        greenFactor = 0.25;
+        break;
+      case 'Fat':
+        greenFactor = 0.20;
+        break;
+      case 'Vitamin A':
+        greenFactor = 0.10;
+        break;
+      case 'Salt':
+        greenFactor = 0.10;
+        break;
+      default:
+        greenFactor = 0.2;
+    }
+
+    double optimalProgress = greenFactor;
+    double actualProgress = (value / maxCapacity).clamp(0, 1);
 
     return Column(
       children: [
@@ -242,16 +453,52 @@ class _HomePageState extends State<HomePage> {
           children: [
             Icon(icon, color: color),
             const SizedBox(width: 8),
-            Expanded(child: Text(label, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
-            Text("${value.toStringAsFixed(1)} $unit", style: const TextStyle(fontSize: 16)),
+            Expanded(
+              child: Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+            Text(
+              "${value.toStringAsFixed(1)} / ${target.toStringAsFixed(0)} $unit",
+              style: const TextStyle(fontSize: 16),
+            ),
           ],
         ),
         const SizedBox(height: 6),
-        LinearProgressIndicator(
-          value: progressValue,
-          backgroundColor: Colors.grey.shade300,
-          valueColor: AlwaysStoppedAnimation(color),
-          minHeight: 12,
+        Stack(
+          children: [
+            Container(
+              height: 12,
+              decoration: BoxDecoration(
+                color: Colors.grey.shade300,
+                borderRadius: BorderRadius.circular(6),
+              ),
+            ),
+            FractionallySizedBox(
+              widthFactor: optimalProgress,
+              child: Container(
+                height: 12,
+                decoration: BoxDecoration(
+                  color: Colors.green.withOpacity(0.6),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+              ),
+            ),
+            FractionallySizedBox(
+              widthFactor: actualProgress,
+              child: Container(
+                height: 12,
+                decoration: BoxDecoration(
+                  color: color,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 12),
       ],
@@ -265,7 +512,10 @@ class _HomePageState extends State<HomePage> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       child: ListTile(
         leading: Icon(icon, color: Colors.orangeAccent),
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 16)),
+        title: Text(
+          title,
+          style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 16),
+        ),
         trailing: IconButton(
           icon: const Icon(Icons.edit, color: Colors.green),
           onPressed: () {
@@ -274,7 +524,9 @@ class _HomePageState extends State<HomePage> {
               builder: (context) {
                 return Dialog(
                   insetPadding: const EdgeInsets.all(16),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
                   child: SizedBox(
                     width: double.infinity,
                     height: MediaQuery.of(context).size.height * 0.7,

@@ -30,7 +30,7 @@ class DatabaseHelper {
 
   Future<List<Map<String, dynamic>>> getAllItems() async {
     final db = await database;
-    return await db.query('items'); // your table name
+    return await db.query('items'); 
   }
 
   Future<Map<String, dynamic>> getNutrition(String foodName) async {

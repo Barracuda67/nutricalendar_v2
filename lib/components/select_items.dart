@@ -21,7 +21,7 @@ class SelectItems extends StatefulWidget {
 class _SelectItemsState extends State<SelectItems> {
   List<Item> items = [];
   List<TextEditingController> controllers = [];
-  bool loading = true; // track async loading
+  bool loading = true; 
 
   @override
   void initState() {
@@ -33,7 +33,7 @@ class _SelectItemsState extends State<SelectItems> {
     // Ensure the date exists in check map
     final et = check.putIfAbsent(widget.date, () => EatingTime());
 
-    // Get the correct meal list based on time
+    
     switch (widget.time) {
       case 0:
         items = et.breakfast;
@@ -49,12 +49,12 @@ class _SelectItemsState extends State<SelectItems> {
         break;
     }
 
-    // If empty, fetch all items from DB
+    
     if (items.isEmpty) {
       final rows = await DatabaseHelper().getAllItems();
 
       items = rows.map((row) {
-        // Prefer English name, fallback to Bengali, fallback to 'Unknown'
+        
         String name = row['Food name in English']?.toString().trim() ?? '';
         if (name.isEmpty) {
           name = row['Food name in Bengali']?.toString().trim() ?? 'Unknown';
@@ -62,7 +62,7 @@ class _SelectItemsState extends State<SelectItems> {
         return Item(name, false);
       }).toList();
 
-      // Add them to the current EatingTime list so they persist
+      
       switch (widget.time) {
         case 0:
           et.breakfast = items;
@@ -79,7 +79,7 @@ class _SelectItemsState extends State<SelectItems> {
       }
     }
 
-    // Initialize controllers for all items
+    
     controllers = items.map((item) => TextEditingController(text: item.amount.toString())).toList();
 
     setState(() {
